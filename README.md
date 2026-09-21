@@ -1,128 +1,85 @@
 # Shipping Label Automation
 
-A Google Apps Script tool that turns customer order submissions into printable,
-trackable USPS shipping labels with one click, replacing manual label creation
-for a small e-commerce business.
+Google Apps Script for Custom Patch Lab's Google Forms, Google Sheets, and Shippo shipping workflow. Orders move through **New Orders → Completed → Shipped**.
 
-Built for **Custom Patch Lab**, a custom patch manufacturer, to eliminate the
-per-order copy-and-paste of shipping through USPS Click-N-Ship. Designed to
-expand to multi-carrier (UPS, FedEx) support.
+## Files
 
----
+- [Code.gs](Code.gs): complete Apps Script source.
+- [Custom_Patch_Lab_Order_Workflow.txt](Custom_Patch_Lab_Order_Workflow.txt): identical plain-text copy for copying into Apps Script. Install only one copy.
+- [LICENSE](LICENSE): project license.
 
-## The Problem
+This public repository uses placeholder return-address and notification settings. Configure those locally; never commit your Shippo API token or customer records.
 
-Orders were fulfilled by hand: for every package, the shipping address was
-re-typed into USPS Click-N-Ship one order at a time. As volume grew this became
-slow, repetitive, and error-prone, a manual bottleneck with no record-keeping
-beyond the raw form responses.
+## Workflow
 
-## The Solution
+| Tab | Purpose |
+| --- | --- |
+| Original form responses | Receives Google Form submissions. The script retains these raw records. |
+| Order backup | Snapshot of a source tab when first registered during setup; does not update. |
+| New Orders | Working queue. Choose a Box and create labels here. |
+| Completed | Successfully purchased labels awaiting manual confirmation that packages shipped. |
+| Shipped | Orders explicitly marked shipped, including tracking and shipping dates. |
 
-A tool that lives inside a Google Sheet and integrates two systems:
-
-1. A **Google Form** collects each customer's shipping details, which land as
-   rows in a linked **Google Sheet**.
-2. The script reads an order row, calls the **Shippo shipping API** to generate
-   a USPS flat-rate label, and emails the printable PDF (with tracking) back to
-   the business, all triggered from a custom menu in the spreadsheet.
-
-The entire USPS Click-N-Ship form is replaced by picking a box from a dropdown
-and clicking a menu item.
+Setup copies unlabeled orders into New Orders and previously labeled orders into Completed. It skips historical orders whose exact tracking number is already in Shipped. Original response rows are retained, and an archive without headings receives a header row. Setup is not a full duplicate/test-entry cleanup audit.
 
 ## Features
 
-- **One-click label generation** from a selected order row, with a recipient
-  confirmation step to prevent shipping to the wrong address.
-- **Batch processing** of all pending orders, with two modes: individual emails
-  or a single email containing every label.
-- **Resilient error handling**, one bad address in a batch is skipped and
-  reported without stopping the rest of the run; only successful orders are
-  marked complete, so failures stay pending for a retry.
-- **Duplicate-label protection**, orders already labeled are flagged before a
-  second label can be created.
-- **Order status tracking**, each completed order is stamped with its tracking
-  number and ship date.
-- **Automatic archiving**, shipped orders move to a separate "Shipped" tab with
-  tracking numbers and clickable USPS tracking links, keeping the working sheet
-  focused on orders that still need labels.
-- **Secure credential handling**, the API token is stored in Script Properties
-  and is never committed to source.
-- **Rate inspection utility** for verifying live carrier pricing before
-  purchasing a label.
+- Imports form submissions automatically after installing the form-submit trigger.
+- Trims surrounding whitespace in customer shipping fields. Collapses repeated spaces, tabs, and line breaks in names and address lines. Preserves apartment punctuation and text ZIP codes, including leading zeros.
+- Uses cleaned values for both address validation and label creation, including existing orders.
+- Purchases USPS flat-rate labels after confirmation, using saved package dropdowns and PDF_4x6 output for thermal printers.
+- Processes selected orders or up to 20 eligible pending orders per run; stops starting additional orders as execution time approaches the batch limit.
+- Emails label PDFs individually or as separate PDF attachments in one business email.
+- Stores label URLs, tracking numbers, transaction IDs, and label dates before emailing.
+- Uses stable order IDs and a document lock to coordinate imports and script actions.
+- Records purchase attempts to prevent an uncertain result from automatically buying another label. Successful stored transactions can be recovered without repurchasing.
+- Moves selected Completed orders to Shipped and sends customer notices at that step. Imported legacy labels do not automatically receive duplicate notices.
+- Provides a separate retry action for failed customer emails.
 
-## How It Works
+## Installation
 
-```
-Customer submits Google Form
-          |
-          v
-   Row added to Google Sheet
-          |
-   (pick a box from dropdown)
-          |
-          v
-  Apps Script builds shipment  ->  Shippo API  ->  USPS
-          |
-          v
-   Label PDF + tracking number
-          |
-          v
-   Emailed to the business + row stamped "LABEL MADE"
-          |
-          v
-   "Archive Shipped Orders" -> moves to Shipped tab
-```
+1. Link a shipping-details Google Form to a Google Sheet. Expected headings include `Timestamp`, `Name`, `Phone Number`, `Email address`, `Street Address`, `Apt / Suite / Unit`, `City`, `State`, and `ZIP Code`.
+2. Open **Extensions → Apps Script**. Replace the old shipping code with all of `Code.gs` or the `.txt` copy. Do not append it, and remove duplicate old shipping declarations from other script files. Preserve unrelated project code.
+3. In **Project Settings → Script Properties**, set `SHIPPO_TOKEN` to your Shippo token. Retain an existing token when upgrading.
+4. Set the `SENDER_*` and `NOTIFY_EMAIL` placeholders at the top of the script to your local configuration. Review the customer email wording and `EMAIL_CUSTOMERS` setting.
+5. Save and reload the spreadsheet.
+6. Select the original response tab that receives current submissions. Choose **Custom Patch Lab → Set up order workflow** and authorize the script if prompted. Setup creates a backup, registers that source tab, prepares workflow tabs, and installs the import trigger. It buys no postage and sends no customer notices.
+7. If intentionally importing another historical response tab, select it and run setup there too. Cross-tab records without a common order ID are not comprehensively deduplicated; review them before purchases.
 
-## Tech Stack
+If the workflow is already installed, replacing the code does not require running setup again. Keep existing Script Properties and the `cplFormSubmitted` trigger. Keep the original form-response tab; it may be hidden but should not be deleted.
 
-- **Google Apps Script** (JavaScript) — application logic, custom spreadsheet
-  menu, triggers
-- **Shippo Shipping API** — token-authenticated REST; label generation,
-  rate selection, tracking
-- **Google Sheets** — data layer for orders and the shipped-order archive
-- **Google Forms** — customer order intake
+## Menu commands
 
-## Setup
+| Command | Behavior |
+| --- | --- |
+| Make labels for selected orders | Purchases labels for selected eligible New Orders rows with a valid Box. |
+| Make all pending labels | Purchases up to 20 eligible orders; selection does not limit it. Emails each PDF separately. |
+| Make all pending labels (one email) | Same purchase batch with all fetched PDFs attached to one email. |
+| Mark selected orders shipped | Moves selected Completed orders to Shipped and sends eligible customer notices. |
+| Retry failed customer emails | Retries selected Shipped rows with FAILED or NO EMAIL status after their email address is supplied/corrected. |
+| Recover selected labels (no new purchase) | Retrieves a previously attempted transaction for selected New Orders rows and moves successful labels to Completed. |
+| Set up order workflow | Registers the selected original source and prepares the workflow. |
+| Sync new form responses | Manually imports missing orders from registered sources; does not buy labels. |
 
-1. Create a Google Form for shipping details and link it to a Google Sheet.
-   Expected columns: `Name`, `Phone Number`, `Email address`, `Street Address`,
-   `Apt / Suite / Unit`, `City`, `State`, `ZIP Code`.
-2. In the Sheet, open **Extensions -> Apps Script** and paste `Code.gs`.
-3. Get a Shippo API token and store it as a Script Property named
-   `SHIPPO_TOKEN` (Project Settings -> Script Properties). Do not hardcode it.
-4. Replace the `SENDER_*` and `NOTIFY_EMAIL` placeholders at the top of
-   `Code.gs` with your own return address and notification email.
-5. Reload the Sheet, then run **Custom Patch Lab -> Set Up Box Dropdown** once.
+You can select multiple order rows using row numbers, including separate selections. Open saved labels in Completed's **Label PDF** column to print or reprint without buying new postage.
 
-## Usage
+## Recovery and limits
 
-1. Orders arrive from the form as new rows.
-2. Pick a flat-rate box for each order from the **Box** dropdown.
-3. Run **Make Label for Selected Row** (single) or **Make All Pending
-   (One Email)** (batch).
-4. The label PDF is emailed for printing; the row is stamped with tracking.
-5. After shipping, run **Archive Shipped Orders** to move completed orders to
-   the "Shipped" tab.
+- An email/download failure does not undo a successful label purchase. Open the saved Label PDF rather than creating another label.
+- An uncertain purchase blocks repurchase. Use recovery when a transaction ID exists. If no ID was saved, inspect Shippo before any manual reset of the corresponding `CPL_TX_<Order ID>` property. Never remove that guard until you have established whether postage was purchased.
+- A customer notification left at SENDING after an interruption requires checking sent mail before a manual retry. FAILED notices can be retried from the menu.
+- Legacy labels may not have PDF URLs because the old script did not retain them.
+- Address-validation failures stop purchases. Whitespace cleanup does not invent apartment numbers or guarantee deliverability.
+- Shipping uses USPS flat-rate templates with the existing 16 oz parcel setting. Other carrier preferences are not implemented. Review parcel settings against actual packages before use.
+- Carrier-scan status updates, Google Address Validation integration, automatic postage purchases on submission, and a full one-time cleanup audit are not included.
+- The transaction recovery journal remains in Script Properties. Long-running/high-volume deployments must account for Apps Script storage and execution quotas; this is not an unlimited order database.
 
-## Roadmap
+## Verification
 
-- Multi-carrier support (UPS, FedEx) with weight/dimension-based rating for
-  non-flat-rate services.
-- Optional auto-generation on form submit for uniform order types.
-- Consolidated label printing (single merged PDF per batch).
+Syntax checks and local simulated workflow checks covered repeat imports, archive preservation, text ZIP/tracking values, multi-row moves, email failure handling, delayed customer notices, legacy notice suppression, purchase-attempt guards, recovery, and whitespace normalization. No live labels were purchased or customer emails sent during these checks. Live Apps Script, authorization, and Shippo behavior must be verified in the installed environment.
 
-## What I Learned
+Updating this repository does not deploy the code to Google Apps Script automatically.
 
-- Integrating a third-party REST API with token authentication end to end.
-- Designing around external API failure modes (missing rates, invalid
-  addresses) so a single failure doesn't break a batch.
-- Secure credential management, keeping secrets out of source control.
-- Turning a real, recurring business problem into a maintainable automated
-  workflow with a usable interface for non-technical operation.
+## Tech stack
 
-## Note
-
-This repository contains a sanitized version of the tool. Sender address,
-phone, email, and API credentials are placeholders and must be supplied by the
-user. No live credentials are included.
+Google Apps Script, Google Sheets, Google Forms, and the Shippo REST API.
